@@ -1,0 +1,11 @@
+{
+  "name": "fumetto",
+  "productName": "Fumetto",
+  "version": "1.0.0",
+  "description": "WhatsApp Web in una finestra propria, con icona nella barra di stato, contatore e suono",
+  "author": "Biagio Raucci",
+  "license": "MIT",
+  "private": true,
+  "main": "main.js",
+  "desktopName": "fumetto.desktop"
+}
