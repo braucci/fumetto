@@ -22,7 +22,7 @@ let conteggio = 0, attesaCalo = null, caricamento = true, ultimoSuono = 0;
 
 // ---------------------------------------------------------------- opzioni salvate
 const FILE_OPZIONI = path.join(app.getPath('userData'), 'opzioni.json');
-const opzioni = { suono: true, finestra: { width: 1100, height: 780 } };
+const opzioni = { suono: true, silenzio: { attivo: true, dalle: '20:00', alle: '7:00' }, finestra: { width: 1100, height: 780 } };
 try { Object.assign(opzioni, JSON.parse(fs.readFileSync(FILE_OPZIONI, 'utf8'))); } catch { /* prima volta */ }
 function salva() {
   fs.mkdirSync(path.dirname(FILE_OPZIONI), { recursive: true });
@@ -59,10 +59,38 @@ function riproduci(i = 0) {
 }
 function suona() {
   const ora = Date.now();
-  if (!opzioni.suono || ora - ultimoSuono < 2000) return;           // più messaggi insieme: un suono solo
+  if (!opzioni.suono || inSilenzio() || ora - ultimoSuono < 2000) return;   // più messaggi insieme: un suono solo
   ultimoSuono = ora;
   riproduci();
 }
+
+// ---------------------------------------------------------------- silenzio notturno
+// Gli orari sono in opzioni.json. L'intervallo di solito scavalca la mezzanotte (dalle 20:00 alle 7:00):
+// allora vale "dopo l'inizio OPPURE prima della fine", altrimenti "dopo l'inizio E prima della fine".
+const minuti = testo => { const [h, m = 0] = testo.split(':').map(Number); return h * 60 + m; };
+function inSilenzio(ora = new Date()) {
+  const { attivo, dalle, alle } = opzioni.silenzio;
+  const t = ora.getHours() * 60 + ora.getMinutes(), da = minuti(dalle), a = minuti(alle);
+  return attivo && (da < a ? t >= da && t < a : t >= da || t < a);
+}
+// Anche la pagina di WhatsApp può suonare per conto suo. Nel silenzio si toglie l'audio alla finestra quando
+// non è in primo piano, tranne se si sta già ascoltando qualcosa, come un vocale o una chiamata: l'audio
+// partito in primo piano arriva alla fine. Se dura più di 4 secondi è un ascolto, e si aspetta un minuto
+// senza audio prima di considerarlo finito: così le pause di una chiamata non la interrompono.
+let ascolto = false, attesaAscolto = null;
+function regolaAudio() {
+  if (finestra.isDestroyed()) return;
+  const pagina = finestra.webContents;
+  const inUso = ascolto || (!pagina.isAudioMuted() && pagina.isCurrentlyAudible());
+  pagina.setAudioMuted(inSilenzio() && !finestra.isFocused() && !inUso);
+}
+function seguiAudio(udibile) {
+  clearTimeout(attesaAscolto);
+  if (udibile && !finestra.webContents.isAudioMuted()) attesaAscolto = setTimeout(() => { ascolto = true; }, 4000);
+  else if (ascolto) attesaAscolto = setTimeout(() => { ascolto = false; regolaAudio(); }, 60000);
+  else regolaAudio();
+}
+function ogniMinuto() { regolaAudio(); setTimeout(ogniMinuto, 60050 - Date.now() % 60000); }   // allo scoccare del minuto
 
 // ---------------------------------------------------------------- contatore: WhatsApp lo scrive nel titolo, "(3) WhatsApp"
 function leggiTitolo(titolo) {
@@ -99,6 +127,8 @@ function aggiornaMenu() {
 }
 const vociOpzioni = () => [
   { label: 'Suono dei messaggi', type: 'checkbox', checked: opzioni.suono, click: v => { opzioni.suono = v.checked; salva(); aggiornaMenu(); } },
+  { label: `Silenzio dalle ${opzioni.silenzio.dalle} alle ${opzioni.silenzio.alle}`, type: 'checkbox', checked: opzioni.silenzio.attivo,
+    click: v => { opzioni.silenzio.attivo = v.checked; salva(); regolaAudio(); aggiornaMenu(); } },
   { label: 'Prova il suono', click: () => riproduci() },
   { label: "Avvia all'accesso", type: 'checkbox', checked: avvioAttivo(), click: v => { impostaAvvio(v.checked); aggiornaMenu(); } }
 ];
@@ -179,6 +209,10 @@ function creaFinestra() {
     barraPresente ? finestra.hide() : finestra.minimize();
   });
   finestra.on('show', aggiornaMenu); finestra.on('hide', aggiornaMenu);
+  finestra.on('focus', () => { regolaAudio(); seguiAudio(pagina.isCurrentlyAudible()); });
+  finestra.on('blur', regolaAudio);
+  pagina.on('audio-state-changed', e => seguiAudio(e.audible));
+  ogniMinuto();
   apriSito();
 }
 function ricordaMisure() {
